@@ -328,6 +328,10 @@ def main(argv: list[str] | None = None) -> int:
     desk_run.add_argument("params", nargs="*", help="key=value pairs, e.g. workspace=2")
     desk_run.add_argument("--yes", action="store_true")
 
+    aeval = subparsers.add_parser("ampl-eval", help="synthetic AMPL-MCP evaluation on fake accessibility trees")
+    aeval.add_argument("--out", default="ampl_eval.csv", help="output CSV path (tagged synthetic:true)")
+    aeval.add_argument("--sessions", type=int, default=3)
+
     args = parser.parse_args(argv)
     if args.command == "status":
         return _status()
@@ -359,6 +363,11 @@ def main(argv: list[str] | None = None) -> int:
         return _desktop(args)
     if args.command == "bench":
         return _bench(args)
+    if args.command == "ampl-eval":
+        from omni.ampl.mcp.eval import run_ampl_eval
+        summary = run_ampl_eval(out_csv=Path(args.out), sessions=args.sessions)
+        print(json.dumps({k: v for k, v in summary.items() if k != "rows"}, indent=2))
+        return 0
     return 1
 
 

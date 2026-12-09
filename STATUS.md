@@ -110,3 +110,12 @@ Phase 5: validate the real OpenCode adapter, run the full 30 tasks × 5 seeds ac
 - Temporary recording is removed after transcription.
 - Text input/output remains available without audio dependencies.
 - Voice does not directly execute desktop actions.
+
+## Autonomous Run (P1–P6)
+- **P1 Floating Bar & Voice**: Extended `gnome-extension/omni-bridge@omni.local` (`extension.js`, `stylesheet.css`, `metadata.json` with `settings-schema`, `schemas/org.gnome.shell.extensions.omni-bar.gschema.xml`, `install.sh`/`uninstall.sh`). Added `omni/voice/capture.py` (16 kHz mono energy VAD) and `POST /api/voice/listen`. Validated `extension.js` with `node --check` and `glib-compile-schemas --strict`.
+- **P2 TaskGraph & Priority**: Added `omni/orchestrator/taskgraph.py` (`Task`, `LatencyTable`, `decompose`, critical-path `schedule`, `KRLSSchedulerBridge`).
+- **P3 Task->App**: Added `omni/orchestrator/appmap.py` (`AppMapper`, `AppOutcomeStore` with SQLite Beta posteriors, `AppIndex.resolve` fast-path).
+- **P4 AMPL Self-Learning MCP**: Added `omni/ampl/mcp/` (`state.py`, `risk.py`, `affordance.py`, `locator.py`, `memory.py`, `policy.py`, `loop.py`, `residency.py` with `AppModelResidency` + `AmplExecutor`).
+- **P5 Wiring**: Wired `TaskGraph` + `AmplExecutor` into `omni/pipeline.py` for multi-task or `ui` goals; added `graph` to `GET /api/tasks/{id}`, `GET /api/appmodels`, and `autonomy` (`ask-risky` | `ask-always`) to `omni/api/app.py`.
+- **P6 Eval**: Added `omni/ampl/mcp/eval.py` and CLI `python3 -m omni.main ampl-eval` (writes CSV tagged `synthetic:true`).
+- **Stubs / Notes**: GNOME Shell UI and live `sounddevice`/Ollama/AT-SPI bus were not executed live in this headless test environment; all P1–P6 tests use injected fakes and synthetic trees (`synthetic:true`).

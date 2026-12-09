@@ -31,7 +31,7 @@ def test_pipeline_uses_ampl_executor_for_multi_task_and_legacy_for_single(tmp_pa
     rec_multi = TaskRecord(task_id="m1", goal="draft notes and notify me", created=1.0)
     out_multi = pipe.run_task(rec_multi)
     assert len(called) == 1
-    assert out_multi["graph"]["status"] == "completed"
+    assert out_multi["graph"]["status"] == "done"
     assert len(out_multi["graph"]["tasks"]) == 2
     assert "slots" in out_multi["graph"]["schedule"]
 

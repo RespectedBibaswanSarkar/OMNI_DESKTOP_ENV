@@ -49,6 +49,7 @@ _SPLIT_RE = re.compile(r"\s+\b(and then|then|and)\b\s+|\s*;\s*", re.IGNORECASE)
 _GEN_RE = re.compile(r"\b(write|generate|draft|latex|tex|essay|summarize|report|article|poem|script|create|build|implement|project|module)\b", re.I)
 _WEB_RE = re.compile(r"\b(search|play|youtube|spotify|browser|web|url|http|google|music|song|video)\b", re.I)
 _SYS_RE = re.compile(r"\b(notify|notification|volume|brightness|workspace|kill|sleep|timer|remind|mute)\b", re.I)
+_UI_RE = re.compile(r"\b(click|type|press|select|menu|button|window|dialog|overleaf|focus|scroll|vscode|editor|open)\b", re.I)
 
 
 @dataclass
@@ -144,7 +145,9 @@ def _classify_kind(text: str) -> str:
         return "web"
     if _GEN_RE.search(text):
         return "gen"
-    return "ui"
+    if _UI_RE.search(text):
+        return "ui"
+    return "gen"
 
 
 def _deterministic_split(goal: str) -> list[tuple[str, list[str]]]:

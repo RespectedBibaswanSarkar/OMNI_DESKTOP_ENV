@@ -363,7 +363,9 @@ class OmniPipeline:
             "status": "running",
             "needs_input": None,
         }
-        if len(graph_tasks) > 1 or any(t.kind == "ui" for t in graph_tasks):
+        if (len(graph_tasks) > 1 or any(t.kind == "ui" for t in graph_tasks)) and (
+            self.ampl_executor is not None or getattr(self.desktop, "atspi", None) is not None
+        ):
             executor = self.ampl_executor or AmplExecutor(
                 memory=self.app_model_memory,
                 tracker=getattr(self.desktop, "atspi", None),
@@ -373,7 +375,7 @@ class OmniPipeline:
             )
             exec_out = executor.execute_schedule(graph_tasks, graph_sched)
             needs_input = exec_out.get("needs_input")
-            final_status = "needs_input" if needs_input else ("completed" if exec_out.get("success") else "failed")
+            final_status = "needs_input" if needs_input else ("done" if exec_out.get("success") else "failed")
             record.graph["tasks"] = [t.as_dict() for t in graph_tasks]
             record.graph["needs_input"] = needs_input
             record.graph["status"] = final_status
