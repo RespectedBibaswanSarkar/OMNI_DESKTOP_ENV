@@ -1,0 +1,1 @@
+"""AMPL extensions for OMNI."""
