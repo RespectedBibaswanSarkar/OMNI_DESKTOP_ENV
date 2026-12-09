@@ -1,0 +1,163 @@
+.omni-bar-container {
+    background-color: rgba(20, 22, 28, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 22px;
+    padding: 12px 16px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+
+.omni-bar-input-row {
+    spacing: 10px;
+}
+
+.omni-bar-entry {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    padding: 8px 14px;
+    color: #f4f6fb;
+    font-size: 15px;
+    caret-color: #6ea8fe;
+}
+
+.omni-bar-entry:focus {
+    border-color: rgba(110, 168, 254, 0.75);
+}
+
+.omni-bar-mic-btn {
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    padding: 8px 12px;
+    min-width: 44px;
+    min-height: 36px;
+}
+
+.omni-bar-mic-btn:hover {
+    background-color: rgba(110, 168, 254, 0.22);
+}
+
+.omni-bar-mic-btn.listening {
+    background-color: rgba(235, 87, 87, 0.28);
+    border-color: rgba(235, 87, 87, 0.75);
+}
+
+.omni-bar-mic-bars {
+    spacing: 3px;
+}
+
+.omni-bar-mic-bar {
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+    background-color: #e6ecf5;
+}
+
+.omni-bar-results {
+    margin-top: 10px;
+    spacing: 8px;
+}
+
+.omni-bar-status {
+    color: #c8d1e0;
+    font-size: 13px;
+}
+
+.omni-bar-status.offline {
+    color: #f28b82;
+}
+
+.omni-bar-chips {
+    spacing: 6px;
+}
+
+.omni-bar-chip {
+    background-color: rgba(110, 168, 254, 0.16);
+    border: 1px solid rgba(110, 168, 254, 0.35);
+    border-radius: 10px;
+    padding: 3px 8px;
+    color: #cfe2ff;
+    font-size: 11px;
+}
+
+.omni-bar-chip.active {
+    background-color: rgba(110, 168, 254, 0.35);
+    color: #ffffff;
+}
+
+.omni-bar-chip.done {
+    background-color: rgba(87, 204, 153, 0.22);
+    border-color: rgba(87, 204, 153, 0.45);
+    color: #c7f9cc;
+}
+
+.omni-bar-task-list {
+    spacing: 4px;
+}
+
+.omni-bar-task-row {
+    background-color: rgba(255, 255, 255, 0.04);
+    border-radius: 10px;
+    padding: 6px 10px;
+    spacing: 8px;
+}
+
+.omni-bar-task-text {
+    color: #eef2f8;
+    font-size: 12px;
+}
+
+.omni-bar-task-state {
+    color: #9aa7bd;
+    font-size: 11px;
+}
+
+.omni-bar-confirm-card {
+    background-color: rgba(255, 193, 7, 0.12);
+    border: 1px solid rgba(255, 193, 7, 0.45);
+    border-radius: 14px;
+    padding: 10px 12px;
+    spacing: 8px;
+}
+
+.omni-bar-confirm-title {
+    color: #ffe082;
+    font-weight: bold;
+    font-size: 13px;
+}
+
+.omni-bar-confirm-body {
+    color: #f4f6fb;
+    font-size: 12px;
+}
+
+.omni-bar-confirm-actions {
+    spacing: 8px;
+}
+
+.omni-bar-btn-approve {
+    background-color: rgba(87, 204, 153, 0.28);
+    border: 1px solid rgba(87, 204, 153, 0.6);
+    border-radius: 10px;
+    padding: 5px 12px;
+    color: #ffffff;
+    font-size: 12px;
+}
+
+.omni-bar-btn-deny {
+    background-color: rgba(235, 87, 87, 0.25);
+    border: 1px solid rgba(235, 87, 87, 0.55);
+    border-radius: 10px;
+    padding: 5px 12px;
+    color: #ffffff;
+    font-size: 12px;
+}
+
+.omni-bar-btn-choice {
+    background-color: rgba(110, 168, 254, 0.22);
+    border: 1px solid rgba(110, 168, 254, 0.5);
+    border-radius: 10px;
+    padding: 5px 10px;
+    color: #ffffff;
+    font-size: 12px;
+}

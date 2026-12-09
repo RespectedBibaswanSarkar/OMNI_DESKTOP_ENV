@@ -158,6 +158,34 @@ def confirm_task(task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {"task_id": task_id, "approved": bool(payload.get("approve", False))}
 
 
+@app.post("/api/voice/listen")
+def voice_listen() -> dict[str, Any]:
+    """Capture speech with VAD, transcribe locally, and submit as a task."""
+    from omni.voice.capture import capture_audio_vad
+    from omni.voice.service import VoiceUnavailable, transcribe_file
+
+    recorder = getattr(app.state, "voice_recorder", None)
+    engine = getattr(app.state, "voice_engine", None)
+    wav_path: Path | None = None
+    try:
+        wav_path = capture_audio_vad(recorder=recorder)
+        text = transcribe_file(wav_path, engine=engine)
+    except VoiceUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        if wav_path is not None and recorder is None:
+            wav_path.unlink(missing_ok=True)
+
+    if not text:
+        return {"text": "", "task_id": None}
+    if not app.state.settings.get("safe_execution", True):
+        raise HTTPException(status_code=403, detail="Safe execution mode is disabled")
+    result = app.state.pipeline.submit(text)
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return {"text": text, "task_id": result.get("task_id")}
+
+
 # ---------------------------------------------------- desktop (direct, no LLM)
 @app.get("/api/desktop/apps")
 def desktop_apps() -> dict[str, Any]:

@@ -1,7 +1,8 @@
 {
   "uuid": "omni-bridge@omni.local",
   "name": "OMNI Bridge",
-  "description": "Exports window list, focus, close, move and workspace switching on the session bus (org.omni.Bridge) so the OMNI assistant can control the GNOME desktop on Wayland.",
+  "description": "Exports window list, focus, close, move and workspace switching on the session bus (org.omni.Bridge) and provides the floating OMNI command bar.",
   "shell-version": ["48", "49", "50"],
-  "version": 1
+  "settings-schema": "org.gnome.shell.extensions.omni-bar",
+  "version": 2
 }

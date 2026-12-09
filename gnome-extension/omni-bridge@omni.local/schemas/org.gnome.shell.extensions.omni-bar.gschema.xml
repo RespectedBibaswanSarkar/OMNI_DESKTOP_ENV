@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.omni-bar" path="/org/gnome/shell/extensions/omni-bar/">
+    <key name="toggle-bar" type="as">
+      <default>['&lt;Super&gt;a']</default>
+      <summary>Toggle OMNI floating bar</summary>
+      <description>Keybinding to show or hide the OMNI floating command bar.</description>
+    </key>
+    <key name="daemon-url" type="s">
+      <default>'http://127.0.0.1:8000'</default>
+      <summary>OMNI daemon URL</summary>
+      <description>Base HTTP URL of the local OMNI daemon.</description>
+    </key>
+  </schema>
+</schemalist>
