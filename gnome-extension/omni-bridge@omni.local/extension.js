@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import Soup from 'gi://Soup?version=3.0';
@@ -163,7 +164,7 @@ export default class OmniBridge extends Extension {
         for (let i = 0; i < 5; i++) {
             const bar = new St.Widget({
                 style_class: 'omni-bar-mic-bar',
-                pivot_point: new Clutter.Point({x: 0.5, y: 0.5}),
+                pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
             });
             this._micBars.push(bar);
             micBarsBox.add_child(bar);
