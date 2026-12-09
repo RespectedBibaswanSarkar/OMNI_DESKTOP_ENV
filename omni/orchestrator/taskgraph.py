@@ -46,7 +46,7 @@ TASK_GRAPH_SCHEMA: dict[str, Any] = {
 }
 
 _SPLIT_RE = re.compile(r"\s+\b(and then|then|and)\b\s+|\s*;\s*", re.IGNORECASE)
-_GEN_RE = re.compile(r"\b(write|generate|draft|latex|tex|essay|summarize|report|article|poem|script)\b", re.I)
+_GEN_RE = re.compile(r"\b(write|generate|draft|latex|tex|essay|summarize|report|article|poem|script|create|build|implement|project|module)\b", re.I)
 _WEB_RE = re.compile(r"\b(search|play|youtube|spotify|browser|web|url|http|google|music|song|video)\b", re.I)
 _SYS_RE = re.compile(r"\b(notify|notification|volume|brightness|workspace|kill|sleep|timer|remind|mute)\b", re.I)
 

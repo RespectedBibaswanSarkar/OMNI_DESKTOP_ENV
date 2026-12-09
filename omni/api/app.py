@@ -36,6 +36,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "apply_scheduler": False,           # True: KRLS actually writes cgroup weights (kill switch on exit)
     "notify_results": True,             # desktop notification when a task finishes
     "speak_results": False,             # speak the result aloud
+    "autonomy": "ask-risky",            # "ask-risky" | "ask-always"
 }
 
 
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
         apply_scheduler=bool(app.state.settings.get("apply_scheduler", False)),
         notify_results=bool(app.state.settings.get("notify_results", True)),
         speak_results=bool(app.state.settings.get("speak_results", False)),
+        autonomy=str(app.state.settings.get("autonomy", "ask-risky")),
     )
     app.state.pipeline.start()
     thread = threading.Thread(target=app.state.model_center.refresh, name="omni-model-refresh", daemon=True)
@@ -242,7 +244,15 @@ def get_task(task_id: str) -> dict[str, Any]:
     record = app.state.pipeline.tasks.get(task_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    return record.as_dict()
+    data = record.as_dict()
+    if not data.get("graph"):
+        data["graph"] = {"tasks": [], "schedule": {}, "status": data.get("status"), "needs_input": None}
+    return data
+
+
+@app.get("/api/appmodels")
+def get_appmodels() -> dict[str, Any]:
+    return {"models": app.state.pipeline.app_model_memory.summary()}
 
 
 @app.post("/api/tasks/{task_id}/cancel")
@@ -294,8 +304,12 @@ def system_metrics() -> dict[str, Any]:
 # ----------------------------------------------------------- G. settings
 @app.post("/api/settings")
 def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    if "autonomy" in payload and payload["autonomy"] not in {"ask-risky", "ask-always"}:
+        raise HTTPException(status_code=400, detail="autonomy must be 'ask-risky' or 'ask-always'")
     app.state.settings.update({k: payload[k] for k in DEFAULT_SETTINGS if k in payload})
     _save_settings(app.state.settings)
+    if "autonomy" in payload:
+        app.state.pipeline.autonomy = str(payload["autonomy"])
     mc: LocalModelCenter = app.state.model_center
     if payload.get("ollama_url"):
         mc.url = str(payload["ollama_url"]).rstrip("/")

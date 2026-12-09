@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from omni.ampl.mcp.memory import AppModelMemory
+from omni.ampl.mcp.residency import AmplExecutor
 from omni.context.features import build_features
 from omni.context.factory import make_collector
 from omni.desktop.actions import ActionResult, DesktopActionRegistry
@@ -34,6 +36,8 @@ from omni.modules.ampl import AMPL, ModuleResidency
 from omni.modules.descriptor import AppDescriptor
 from omni.modules.memory import measure_memory
 from omni.multimodel import MultiModelRuntime
+from omni.orchestrator.appmap import AppMapper, AppOutcomeStore
+from omni.orchestrator.taskgraph import KRLSSchedulerBridge, decompose, schedule
 from omni.routines import PlanMemory
 from omni.routing.iars import IARS
 from omni.routing.model_bandit import ModelBandit
@@ -96,6 +100,7 @@ class TaskRecord:
     cancel_requested: bool = False
     finished: float | None = None
     plan: list[dict[str, Any]] = field(default_factory=list)
+    graph: dict[str, Any] = field(default_factory=dict)
     observation: dict[str, Any] = field(default_factory=dict)
     pending: dict[str, Any] = field(default_factory=dict)       # awaiting user confirmation
     confirm_event: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -123,6 +128,7 @@ class TaskRecord:
             "reward": self.reward,
             "workspace": self.workspace,
             "plan": self.plan,
+            "graph": self.graph,
             "observation": self.observation,
             "pending": self.pending,
             "error": self.error,
@@ -189,6 +195,9 @@ class OmniPipeline:
         max_followups: int = 2,
         max_stepwise_steps: int = 10,
         gen_workers: int = 3,
+        autonomy: str = "ask-risky",
+        app_model_memory: AppModelMemory | None = None,
+        ampl_executor: AmplExecutor | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.isolated_root = self.workspace_root / "isolated"
@@ -232,6 +241,14 @@ class OmniPipeline:
         # Multi-model layer: role runtime + factored (agent, model) Thompson sampling.
         self.multimodel = MultiModelRuntime(self.model_center, self.llm, offline=self.offline)
         self.model_bandit = ModelBandit()
+        self.autonomy = autonomy if autonomy in {"ask-risky", "ask-always"} else "ask-risky"
+        self.app_model_memory = app_model_memory or AppModelMemory()
+        self.app_mapper = AppMapper(
+            self.desktop.apps,
+            multimodel=self.multimodel,
+            store=AppOutcomeStore(self.app_model_memory.db_path),
+        )
+        self.ampl_executor = ampl_executor
         if iars is None and not self.offline:
             self.iars.verifier = LLMVerifier(self.multimodel.ask_router)
         self.tasks: dict[str, TaskRecord] = {}
@@ -330,6 +347,42 @@ class OmniPipeline:
         else:
             record.stage("context", "done", app=None)
         self._checkpoint(record)
+
+        # 1b. TaskGraph decomposition + AmplExecutor for multi-task or UI goals
+        graph_tasks = decompose(
+            record.goal,
+            llm=self.llm,
+            iars=self.iars,
+            context_app=snapshot.app_class if snapshot is not None else "",
+        )
+        pressure, _feats = KRLSSchedulerBridge.system_pressure(snapshot) if snapshot is not None else (0.0, None)
+        graph_sched = schedule(graph_tasks, pressure=pressure)
+        record.graph = {
+            "tasks": [t.as_dict() for t in graph_tasks],
+            "schedule": graph_sched.as_dict(),
+            "status": "running",
+            "needs_input": None,
+        }
+        if len(graph_tasks) > 1 or any(t.kind == "ui" for t in graph_tasks):
+            executor = self.ampl_executor or AmplExecutor(
+                memory=self.app_model_memory,
+                tracker=getattr(self.desktop, "atspi", None),
+                app_mapper=self.app_mapper,
+                autonomy=self.autonomy,
+                apply_scheduler=self.apply_scheduler,
+            )
+            exec_out = executor.execute_schedule(graph_tasks, graph_sched)
+            needs_input = exec_out.get("needs_input")
+            final_status = "needs_input" if needs_input else ("completed" if exec_out.get("success") else "failed")
+            record.graph["tasks"] = [t.as_dict() for t in graph_tasks]
+            record.graph["needs_input"] = needs_input
+            record.graph["status"] = final_status
+            record.status = final_status
+            record.execution = {"mode": "ampl_executor", "results": exec_out.get("results", [])}
+            record.result_text = f"Executed {len(graph_tasks)} task(s) via AmplExecutor ({final_status})."
+            record.finished = time.time()
+            self._checkpoint(record)
+            return record.as_dict()
 
         # 2. IARS intent analysis + routing -------------------------------
         memory = measure_memory()
