@@ -19,3 +19,7 @@ research/results/hud_state.json
 # OS / editor
 .DS_Store
 *.swp
+
+# Backups / generated digests
+*.bak
+repo_digest.txt
