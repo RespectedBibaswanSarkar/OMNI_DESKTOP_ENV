@@ -66,15 +66,19 @@ class KRLS:
             denom = 1.0 + self.ridge - float(k @ a)
             denom = max(denom, 1e-12)
             m = len(self.centers)
+            # Residual of the *current* model. Extending alpha from it (instead of
+            # recomputing ``inv @ targets``) keeps every earlier update, including
+            # the ones absorbed without growing the dictionary.
+            residual = y - float(k @ self.alpha)
             expanded = np.zeros((m + 1, m + 1), dtype=np.float64)
             expanded[:m, :m] = self.inv + np.outer(a, a) / denom
             expanded[:m, m] = -a / denom
             expanded[m, :m] = -a / denom
             expanded[m, m] = 1.0 / denom
+            self.alpha = np.concatenate([self.alpha - a * residual / denom, [residual / denom]])
             self.inv = expanded
             self.centers.append(x.copy())
             self.targets = np.append(self.targets, y)
-            self.alpha = self.inv @ self.targets
         else:
             pred = float(k @ self.alpha)
             a = self.inv @ k

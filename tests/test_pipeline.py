@@ -20,6 +20,33 @@ def pipeline(tmp_path: Path) -> OmniPipeline:
                         hud_path=tmp_path / "hud.json")
 
 
+class _RecordingActuator:
+    """Stands in for ProcessActuator: reports whether the action was verifiably applied."""
+
+    def __init__(self, applied: bool) -> None:
+        self.applied, self.calls = applied, []
+
+    def apply(self, pids, profile, dry_run=False):
+        from omni.resources.actuator import ActuationReport, PidResult
+        self.calls.append((list(pids), profile))
+        return ActuationReport(str(profile), dry_run, [PidResult(1, ok=self.applied, verified=self.applied)])
+
+    def restore(self):
+        return []
+
+
+def _applied_pipeline(tmp_path: Path, applied: bool = True) -> OmniPipeline:
+    from types import SimpleNamespace
+    from omni.resources import ResourceController
+    actuator = _RecordingActuator(applied)
+    controller = ResourceController(actuator, SimpleNamespace(pids=lambda: [1], groups=lambda: {}), dry_run=False)
+    pipe = OmniPipeline(workspace_root=tmp_path / "ws", llm=LLMClient(backend="mock"), offline=True,
+                        hud_path=tmp_path / "hud.json", apply_scheduler=True, resources=controller)
+    pipe.actuator.dry_run = True      # never write real cgroup files from a unit test
+    pipe._test_actuator = actuator
+    return pipe
+
+
 def _run(pipe: OmniPipeline, goal: str) -> TaskRecord:
     record = TaskRecord(task_id="t", goal=goal, created=time.time())
     pipe.run_task(record)
@@ -40,16 +67,37 @@ class TestPipeline:
         record = _run(pipeline, "Create a research project structure with notes.")
         assert record.iars["agent"]
         assert record.model["task_kind"] in set(["general", "reasoning", "code", "planning", "desktop"])
+        if record.model.get("selected") is None:
+            pytest.skip("no local models discovered (Ollama unavailable)")
         assert record.model["fallback_chain"], "fallback chain must be recorded"
 
-    def test_reward_drives_real_updates(self, pipeline):
-        before_iars = pipeline.iars_updates()
-        before_krls = pipeline.policy.updates
-        record = _run(pipeline, "Write a report on desktop context.")
-        assert pipeline.iars_updates() > before_iars
-        assert pipeline.policy.updates > before_krls
+    def test_reward_drives_real_updates(self, tmp_path):
+        pipe = _applied_pipeline(tmp_path, applied=True)
+        before_iars, before_krls = pipe.iars_updates(), pipe.policy.updates
+        record = _run(pipe, "Write a report on desktop context.")
+        assert pipe.iars_updates() > before_iars
+        assert pipe.policy.updates > before_krls
         assert record.reward["iars_updated"] is True
         assert record.reward["krls_action_rewarded"] == record.scheduler["action"]
+        assert record.scheduler["effective"] is True
+        assert pipe._test_actuator.calls, "the real actuator must be called with the chosen profile"
+        assert pipe._test_actuator.calls[0][1] == record.scheduler["action"]
+        assert 0.0 <= record.reward["krls_reward"] <= 1.0
+
+    def test_dry_run_does_not_train_the_scheduler_on_actions_that_never_happened(self, pipeline):
+        before = pipeline.policy.updates
+        record = _run(pipeline, "Write a report on desktop context.")
+        assert pipeline.policy.updates == before
+        assert record.reward["krls_updated"] is False
+        assert "not applied" in record.reward["krls_skipped"]
+        assert record.scheduler["effective"] is False
+        assert record.reward["iars_updated"] is True      # routing still learns from the outcome
+
+    def test_unverified_actuation_does_not_train_the_scheduler(self, tmp_path):
+        pipe = _applied_pipeline(tmp_path, applied=False)
+        before = pipe.policy.updates
+        record = _run(pipe, "Write a report on desktop context.")
+        assert pipe.policy.updates == before and record.scheduler["effective"] is False
 
     def test_ampl_records_real_plan(self, pipeline):
         record = _run(pipeline, "Create notes.")
@@ -193,3 +241,38 @@ class TestOfflineMode:
         record = _run(pipeline, "Create notes.")
         assert record.generation["mock"] is True
         assert record.model["offline"] is True
+
+
+class TestModelAdmission:
+    """Hard memory budget for model residency (opt-in with scheduler actuation)."""
+
+    @staticmethod
+    def _pipe(tmp_path, models, total_mb=8192, avail_mb=3072):
+        from types import SimpleNamespace
+        from omni.resources import HardMemoryBudget
+
+        vm = SimpleNamespace(total=int(total_mb * 2**20), available=int(avail_mb * 2**20))
+        ps = SimpleNamespace(virtual_memory=lambda: vm, swap_memory=lambda: SimpleNamespace(percent=0.0))
+        pipe = OmniPipeline(workspace_root=tmp_path / "ws", llm=LLMClient(backend="mock"), offline=True,
+                            hud_path=tmp_path / "hud.json", memory_guard=HardMemoryBudget(ps))
+        unloaded = []
+        pipe.model_center.models = {t: SimpleNamespace(size_gb=gb, loaded=loaded, calls=calls)
+                                    for t, (gb, loaded, calls) in models.items()}
+        pipe.model_center.unload = lambda t: (unloaded.append(t), setattr(pipe.model_center.models[t], "loaded", False), True)[2]
+        return pipe, unloaded
+
+    def test_evicts_least_used_model_to_fit(self, tmp_path):
+        pipe, unloaded = self._pipe(tmp_path, {"big": (2.4, False, 0), "old": (1.0, True, 1), "hot": (0.5, True, 9)})
+        tag, info = pipe._admit_model("big", ["big"])
+        assert tag == "big" and info["ok"] and unloaded == ["old"] and info["resident_mb"] + info["size_mb"] <= info["budget_mb"]
+
+    def test_downgrades_to_a_smaller_model_when_the_first_cannot_fit(self, tmp_path):
+        pipe, _ = self._pipe(tmp_path, {"huge": (6.0, False, 0), "small": (1.0, False, 0)})
+        tag, info = pipe._admit_model("huge", ["huge", "small"])
+        assert tag == "small" and info["ok"] and info["downgraded"] is True
+
+    def test_reports_over_budget_instead_of_hiding_it(self, tmp_path):
+        pipe, _ = self._pipe(tmp_path, {"huge": (6.0, False, 0)})
+        tag, info = pipe._admit_model("huge", ["huge"])
+        assert tag == "huge" and info["ok"] is False and "over budget" in info["reason"]
+

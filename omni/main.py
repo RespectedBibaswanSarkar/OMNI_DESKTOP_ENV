@@ -8,8 +8,6 @@ import sys
 from pathlib import Path
 
 from omni.config import settings
-from omni.orchestrator.engine import Orchestrator
-from omni.planner.demo import DemoPlanner
 
 
 def _status() -> int:
@@ -27,6 +25,7 @@ def _inspect_desktop() -> int:
 
 
 def _submit_task(goal: str, workspace: str | None = None) -> int:
+    from omni.orchestrator.engine import Orchestrator
     orchestrator = Orchestrator(workspace_root=workspace or str(settings.workspace_root))
     task = orchestrator.create_task(goal)
     print(f"Task created: {task.task_id}")
@@ -39,6 +38,7 @@ def _run_demo(workspace: str | None = None) -> int:
     workspace_root = workspace or str(settings.workspace_root)
     root = Path(workspace_root)
     root.mkdir(parents=True, exist_ok=True)
+    from omni.orchestrator.engine import Orchestrator
     orchestrator = Orchestrator(workspace_root=str(root))
     task = orchestrator.create_task("Create a Python project in my OMNI workspace, implement a small program, run its tests, detect a deliberate failure, repair it, and verify the final tests.")
     task_result = orchestrator.run_plan(task.task_id)
@@ -264,6 +264,84 @@ def _launch_hud() -> int:
 
 
 
+def _resources(args) -> int:  # noqa: ANN001
+    import json
+    import time
+
+    from omni.resources import HardMemoryBudget, ResourceController, sample_system
+
+    if args.res_cmd == "status":
+        controller = ResourceController(dry_run=True)
+        budget = HardMemoryBudget()
+        snap = budget.snapshot()
+        print(json.dumps({"sample": sample_system().as_dict(), "targets": controller.targets.groups(),
+                          "hard_memory_budget_mb": round(budget.budget_mb(snap=snap), 1),
+                          "memory": {k: round(v, 2) for k, v in snap.items()}}, indent=2))
+        return 0
+    controller = ResourceController(dry_run=not args.apply)
+    controller.interactive_hint = lambda: bool(args.interactive)
+    controller.user_waiting_hint = lambda: bool(args.waiting)
+    if args.res_cmd == "tick":
+        print(json.dumps(controller.tick().as_dict(), indent=2, default=str))
+        if args.apply:
+            print(json.dumps({"restored": controller.restore()}, indent=2, default=str))
+        return 0
+    controller.start(args.interval)
+    print(f"controller running ({'APPLY' if args.apply else 'dry-run'}), Ctrl+C to stop and restore")
+    try:
+        while True:
+            time.sleep(args.interval)
+            if controller.last:
+                t = controller.last.as_dict()
+                print(f"{t['profile']:<9} via {t['source']:<7} applied={t['applied']} cpu={t['sample']['cpu_percent']}% "
+                      f"mem_pressure={t['sample']['mem_pressure']} | {t['reason']}")
+    except KeyboardInterrupt:
+        pass
+    controller.stop(restore=True)
+    print("stopped; original priorities restored where the OS allows it")
+    return 0
+
+
+def _control(args) -> int:  # noqa: ANN001
+    import json
+
+    from omni.control import Action, ControlAgent, build_default_ladder, deny_all, llm_decider
+
+    confirm = (lambda _a, _why: True) if getattr(args, "yes", False) else deny_all
+    ladder = build_default_ladder(confirm=confirm)
+    if args.ctl_cmd == "backends":
+        for b in ladder.backends:
+            print(f"rung {b.rung}  {b.name:<14} usable={b.available()}  cost={b.cost}  actions={sorted(b.supported)}")
+        return 0
+    if args.ctl_cmd == "observe":
+        obs = ladder.observe(args.app)
+        print("nothing observable with the methods available here" if obs is None else f"[{obs.source}]\n{obs.summary()}")
+        return 0 if obs else 1
+    if args.ctl_cmd == "stats":
+        if args.reset:
+            ladder.stats.reset()
+            if ladder.trial_log and ladder.trial_log.exists():
+                ladder.trial_log.unlink()
+            print("learned stats and trial log cleared")
+            return 0
+        print(json.dumps(ladder.stats.coverage(by_action=args.by_action), indent=2))
+        if ladder.trial_log:
+            print(f"per-trial log: {ladder.trial_log}")
+        return 0
+    if args.ctl_cmd == "act":
+        action = Action(kind=args.kind, target=args.target, text=args.text, key=args.key, app=args.app,
+                        mode="replace" if args.replace else "insert")
+        result = ladder.execute(action, app=args.app)
+        print(json.dumps(result.as_dict(), indent=2, default=str))
+        return 0 if result.ok else 1
+    from omni.llm.client import LLMClient
+
+    agent = ControlAgent(ladder, llm_decider(LLMClient(), args.model), max_steps=args.max_steps)
+    run = agent.run(args.goal, app=args.app)
+    print(json.dumps(run.as_dict(), indent=2, default=str))
+    return 0 if run.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="OMNI CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -328,6 +406,38 @@ def main(argv: list[str] | None = None) -> int:
     desk_run.add_argument("params", nargs="*", help="key=value pairs, e.g. workspace=2")
     desk_run.add_argument("--yes", action="store_true")
 
+    res = subparsers.add_parser("resources", help="automatic CPU/priority/memory control of OMNI's own work")
+    res_sub = res.add_subparsers(dest="res_cmd", required=True)
+    res_sub.add_parser("status", help="show live system sample, targets and memory budget")
+    res_tick = res_sub.add_parser("tick", help="decide (and with --apply, actuate) once")
+    res_watch = res_sub.add_parser("watch", help="run the controller loop until Ctrl+C, then restore")
+    for sub in (res_tick, res_watch):
+        sub.add_argument("--apply", action="store_true", help="really change process priorities (default: dry-run)")
+        sub.add_argument("--interactive", action="store_true", help="a foreground interactive app is active")
+        sub.add_argument("--waiting", action="store_true", help="the user is waiting on agent work")
+    res_watch.add_argument("--interval", type=float, default=5.0)
+
+    ctl = subparsers.add_parser("control", help="observe and operate any application (control ladder)")
+    ctl_sub = ctl.add_subparsers(dest="ctl_cmd", required=True)
+    ctl_sub.add_parser("backends", help="list control methods and whether each is usable here")
+    ctl_obs = ctl_sub.add_parser("observe", help="show what OMNI can see")
+    ctl_obs.add_argument("--app")
+    ctl_act = ctl_sub.add_parser("act", help="perform one verified action")
+    ctl_act.add_argument("kind", choices=["open", "focus", "click", "type", "key", "scroll", "wait"])
+    ctl_act.add_argument("--target")
+    ctl_act.add_argument("--text")
+    ctl_act.add_argument("--key")
+    ctl_act.add_argument("--app")
+    ctl_act.add_argument("--replace", action="store_true", help="type: replace all content instead of inserting at the caret")
+    ctl_act.add_argument("--yes", action="store_true", help="auto-confirm destructive actions (use with care)")
+    ctl_stats = ctl_sub.add_parser("stats", help="learned per-app success of each control method")
+    ctl_stats.add_argument("--by-action", action="store_true", help="split by action kind (type/click/key/...)")
+    ctl_stats.add_argument("--reset", action="store_true", help="forget learned stats AND the trial log (clean start)")
+    ctl_run = ctl_sub.add_parser("run", help="autonomously pursue a goal with a local model")
+    ctl_run.add_argument("goal")
+    ctl_run.add_argument("--app")
+    ctl_run.add_argument("--model", default=None)
+    ctl_run.add_argument("--max-steps", type=int, default=15)
     aeval = subparsers.add_parser("ampl-eval", help="synthetic AMPL-MCP evaluation on fake accessibility trees")
     aeval.add_argument("--out", default="ampl_eval.csv", help="output CSV path (tagged synthetic:true)")
     aeval.add_argument("--sessions", type=int, default=3)
@@ -363,6 +473,10 @@ def main(argv: list[str] | None = None) -> int:
         return _desktop(args)
     if args.command == "bench":
         return _bench(args)
+    if args.command == "resources":
+        return _resources(args)
+    if args.command == "control":
+        return _control(args)
     if args.command == "ampl-eval":
         from omni.ampl.mcp.eval import run_ampl_eval
         summary = run_ampl_eval(out_csv=Path(args.out), sessions=args.sessions)

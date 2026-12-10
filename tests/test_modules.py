@@ -117,3 +117,25 @@ def test_ampl_plan_serialises() -> None:
     assert payload["resident"]
     assert payload["resident_mb"] <= 100.0
     assert json.dumps(payload)
+
+
+def test_measure_memory_falls_back_to_psutil_when_proc_is_missing(monkeypatch):
+    """On Windows/macOS there is no /proc/meminfo; pressure must not be reported as 1.0."""
+    import omni.modules.memory as mem
+
+    monkeypatch.setattr(mem, "_read_meminfo", lambda _path: None)
+    state = mem.measure_memory()
+    assert state.mem_total_mb > 0 and state.pressure < 1.0
+
+
+def test_own_cgroup_dir_follows_proc_self_cgroup(tmp_path):
+    import omni.modules.memory as mem
+
+    base = tmp_path / "cg"
+    (base / "user.slice" / "omni.scope").mkdir(parents=True)
+    proc = tmp_path / "cgroup"
+    proc.write_text("0::/user.slice/omni.scope\n")
+    assert mem._own_cgroup_dir(proc, base) == base / "user.slice" / "omni.scope"
+    proc.write_text("0::/does/not/exist\n")
+    assert mem._own_cgroup_dir(proc, base) == base                  # falls back to the root
+    assert mem._own_cgroup_dir(tmp_path / "missing", base) == base

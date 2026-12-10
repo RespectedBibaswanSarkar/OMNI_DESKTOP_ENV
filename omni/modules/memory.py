@@ -71,6 +71,31 @@ def _read_cgroup(directory: Path) -> tuple[float | None, float | None]:
     return read_mb("memory.current"), read_mb("memory.max")
 
 
+def _psutil_meminfo() -> tuple[float, float] | None:
+    """Total / available MB via psutil: the cross-platform fallback when /proc is absent (Windows, macOS)."""
+    try:
+        import psutil
+
+        vm = psutil.virtual_memory()
+        return float(vm.total) / (1024.0 * 1024.0), float(vm.available) / (1024.0 * 1024.0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _own_cgroup_dir(proc_cgroup: Path = Path("/proc/self/cgroup"), base: Path = Path("/sys/fs/cgroup")) -> Path:
+    """The cgroup v2 directory this process lives in (the root cgroup has no memory.current)."""
+    try:
+        for line in proc_cgroup.read_text(encoding="utf-8").splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[0] == "0":
+                candidate = base / parts[2].strip().lstrip("/")
+                if candidate.is_dir():
+                    return candidate
+    except OSError:
+        pass
+    return base
+
+
 def measure_memory(
     max_budget_mb: float = 256.0,
     floor_ratio: float = 0.15,
@@ -86,6 +111,8 @@ def measure_memory(
     budget = max_budget * max(floor_ratio, 1 - pressure)
     """
     mem = _read_meminfo(meminfo_path or Path("/proc/meminfo"))
+    if mem is None and meminfo_path is None:
+        mem = _psutil_meminfo()
     if mem is None:
         total, available = 0.0, 0.0
         avail_pressure = 1.0
@@ -97,7 +124,7 @@ def measure_memory(
     psi_pressure = min(1.0, max(0.0, (psi or 0.0) / 50.0))
     pressure = max(avail_pressure, psi_pressure)
     budget = float(max_budget_mb) * max(float(floor_ratio), 1.0 - pressure)
-    current, maximum = _read_cgroup(cgroup_dir or Path("/sys/fs/cgroup"))
+    current, maximum = _read_cgroup(cgroup_dir or _own_cgroup_dir())
     return MemoryState(
         captured_at=time.time(),
         mem_total_mb=total,

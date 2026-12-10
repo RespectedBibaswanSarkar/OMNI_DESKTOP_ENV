@@ -33,7 +33,7 @@ def test_fibonacci():
     assert fibonacci(5) == 10
 """}, dependencies=["step-3"], permission=ActionPermission.MODERATE, timeout=10.0, retry_limit=1),
                 TaskAction(id="step-5", name="run_tests", description="Run the demo tests to capture the failing evidence.", arguments={"path": self.workspace_root, "test_pattern": "test_demo_app.py"}, dependencies=["step-4"], permission=ActionPermission.MODERATE, timeout=30.0, retry_limit=1),
-                TaskAction(id="step-6", name="verify_output", description="Confirm the test failure is present and record the output.", arguments={"expected": "AssertionError|assert fibonacci\(5\) == 10", "text": "", "match_type": "regex"}, dependencies=["step-5"], permission=ActionPermission.SAFE, timeout=10.0, retry_limit=1),
+                TaskAction(id="step-6", name="verify_output", description="Confirm the test failure is present and record the output.", arguments={"expected": "AssertionError|assert fibonacci\\(5\\) == 10", "text": "", "match_type": "regex"}, dependencies=["step-5"], permission=ActionPermission.SAFE, timeout=10.0, retry_limit=1),
                 TaskAction(id="step-7", name="write_file", description="Repair the faulty implementation in the demo project.", arguments={"path": f"{self.workspace_root}/demo_app.py", "content": """def fibonacci(n):
     if n < 0:
         raise ValueError('n must be non-negative')

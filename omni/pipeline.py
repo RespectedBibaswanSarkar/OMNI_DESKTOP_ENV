@@ -45,6 +45,7 @@ from omni.routing.verifier import LLMVerifier
 from omni.scheduler.actuator import CgroupV2Actuator
 from omni.scheduler.context import collect_features
 from omni.scheduler.policy import ACTIONS_BY_ID, KRLSPolicy
+from omni.resources import HardMemoryBudget, ResourceController, responsiveness_probe, scheduler_reward
 from omni.telemetry import JsonlLogger
 from omni.verification.engine import VerificationEngine
 
@@ -195,6 +196,8 @@ class OmniPipeline:
         max_followups: int = 2,
         max_stepwise_steps: int = 10,
         gen_workers: int = 3,
+        resources: ResourceController | None = None,
+        memory_guard: HardMemoryBudget | None = None,
         autonomy: str = "ask-risky",
         app_model_memory: AppModelMemory | None = None,
         ampl_executor: AmplExecutor | None = None,
@@ -236,6 +239,11 @@ class OmniPipeline:
         self.apply_scheduler = (os.environ.get("OMNI_APPLY_SCHEDULER", "0") in {"1", "true", "yes"}
                                 if apply_scheduler is None else bool(apply_scheduler))
         self.max_replans = max(0, int(max_replans))
+        # Real process-priority control (psutil). Only built when actuation is enabled, so the
+        # default dry-run mode never touches a process.
+        self.resources = resources if resources is not None else (self._make_resources() if self.apply_scheduler else None)
+        # Hard memory budget for model residency: admission control before any model is loaded.
+        self.memory_guard = memory_guard if memory_guard is not None else (HardMemoryBudget() if self.apply_scheduler else None)
         self.vision_enabled = (os.environ.get("OMNI_VISION", "0") in {"1", "true", "yes"}
                                if vision_enabled is None else bool(vision_enabled))
         # Multi-model layer: role runtime + factored (agent, model) Thompson sampling.
@@ -261,6 +269,33 @@ class OmniPipeline:
         self.inference_active = False
 
     # ------------------------------------------------------------- lifecycle
+    def _admit_model(self, tag: str, chain: list[str]) -> tuple[str, dict[str, Any]]:
+        """Admission control: make room by unloading least-used models, else downgrade, never overshoot."""
+        infos = self.model_center.models
+
+        def size_mb(t: str) -> float:
+            return float(infos[t].size_gb) * 1024.0 if t in infos else 0.0
+
+        attempts: list[dict[str, Any]] = []
+        for cand in [tag] + [c for c in chain if c != tag and "embed" not in c]:
+            resident = {t: size_mb(t) for t, i in infos.items() if i.loaded}
+            if cand in resident:
+                return cand, {"ok": True, "model": cand, "reason": "already resident", "downgraded": cand != tag}
+            order = sorted(resident, key=lambda t: infos[t].calls)      # least-used first
+            decision = self.memory_guard.admit(size_mb(cand), resident, evict=self.model_center.unload, evict_order=order)
+            attempts.append({**decision.as_dict(), "model": cand})
+            if decision.ok:
+                return cand, {**decision.as_dict(), "model": cand, "downgraded": cand != tag}
+        return tag, {"ok": False, "model": tag, "downgraded": False, "attempts": attempts,
+                     "reason": "no model in the fallback chain fits the hard memory budget; running over budget"}
+
+    @staticmethod
+    def _make_resources() -> ResourceController | None:
+        try:
+            return ResourceController()
+        except Exception:  # noqa: BLE001 - psutil missing: stay dry-run
+            return None
+
     def start(self) -> None:
         if self._thread is None or not self._thread.is_alive():
             self._stop.clear()
@@ -271,6 +306,8 @@ class OmniPipeline:
         if self.apply_scheduler:
             try:
                 self.actuator.restore()          # kill switch on shutdown
+                if self.resources is not None:
+                    self.resources.restore()
             except Exception:  # noqa: BLE001
                 pass
         self._stop.set()
@@ -448,6 +485,13 @@ class OmniPipeline:
             "offline": self.offline or self.llm.is_mock,
             "bandit": bandit_info,
         }
+        if model_tag and self.memory_guard is not None and not (self.offline or self.llm.is_mock):
+            admitted, admission = self._admit_model(model_tag, list(selection["chain"]))
+            record.model["memory_admission"] = admission
+            if admitted != model_tag:
+                model_tag = admitted
+                record.model["selected"] = admitted
+                record.model["fallback_chain"] = [admitted] + [t for t in selection["chain"] if t != admitted]
         if model_tag is None and not (self.offline or self.llm.is_mock):
             record.model["fallback_note"] = "no local model reachable; falling back to offline mode"
             self.offline = True
@@ -460,7 +504,20 @@ class OmniPipeline:
             sched_features = collect_features(snapshot, memory)
             sched_decision = self.policy.decide(sched_features)
             applied = self.actuator.apply(ACTIONS_BY_ID[sched_decision.action], dry_run=not self.apply_scheduler)
-            record.scheduler = {**sched_decision.as_dict(applied=applied), "actuator": self.actuator.status()}
+            process_actuation: dict[str, Any] | None = None
+            if self.apply_scheduler and self.resources is not None:
+                try:
+                    process_actuation = self.resources.apply_profile(sched_decision.action).as_dict()
+                except Exception as exc:  # noqa: BLE001
+                    process_actuation = {"applied": False, "error": f"{type(exc).__name__}: {exc}"}
+            record.scheduler = {
+                **sched_decision.as_dict(applied=applied),
+                "actuator": self.actuator.status(),
+                "process_actuation": process_actuation,
+                # Only a verified change to a real process counts. The legacy cgroup write moves no
+                # process (no PID is ever assigned), so it must not count as an applied action.
+                "effective": bool(process_actuation and process_actuation.get("applied")),
+            }
             sched_features_record = sched_features
             record.stage("scheduler", "done", action=sched_decision.action, policy=sched_decision.policy)
         else:
@@ -1311,12 +1368,20 @@ class OmniPipeline:
         if used and used != "mock":
             self.model_bandit.observe(agent_id, used, reward)
             record.reward["model_updated"] = used
-        # KRLS update: the executed action receives the task outcome reward.
+        # KRLS update. Only an action that was verifiably applied to a real process may be learned
+        # from; otherwise the reward reflects an action that never happened (credit-assignment bug).
         if sched_features is not None and sched_decision is not None:
-            self.policy.update(sched_features, sched_decision.action, reward)
-            record.reward["krls_updated"] = True
-            record.reward["krls_updates_total"] = self.policy.updates
-            record.reward["krls_action_rewarded"] = sched_decision.action
+            if record.scheduler.get("effective"):
+                mem_pressure = float(getattr(sched_features, "mem_pressure", 0.0))
+                krls_reward = scheduler_reward(responsiveness_probe(), mem_pressure, max(0.0, reward))
+                self.policy.update(sched_features, sched_decision.action, krls_reward)
+                record.reward["krls_updated"] = True
+                record.reward["krls_reward"] = round(krls_reward, 4)
+                record.reward["krls_updates_total"] = self.policy.updates
+                record.reward["krls_action_rewarded"] = sched_decision.action
+            else:
+                record.reward["krls_updated"] = False
+                record.reward["krls_skipped"] = "action was not applied to a real process (dry-run or unverified)"
 
     def _publish_hud(self, record: TaskRecord) -> None:
         try:

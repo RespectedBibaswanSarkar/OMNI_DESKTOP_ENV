@@ -158,3 +158,32 @@ def test_routing_service_publishes_scheduler_decision(tmp_path) -> None:
         mock=True,
     )
     assert disabled.step()["scheduler"]["status"] == "disabled"
+
+
+def test_krls_expansion_keeps_absorbed_updates():
+    """Growing the dictionary must not discard earlier non-expanding updates."""
+    rng = np.random.default_rng(0)
+    model = KRLS(dim=2, gamma=5.0, ridge=0.05, budget=64, ald_threshold=0.2)
+    for x in rng.uniform(-1, 1, (30, 2)):
+        model.update(x, float(np.sin(3 * x[0])))
+    centre = model.centers[0].copy()
+    for _ in range(20):
+        model.update(centre + 1e-3, 5.0)  # absorbed: no new centre
+    before = model.predict(centre)
+    size = len(model.centers)
+    model.update(np.array([0.97, -0.97]), 0.0)  # forces an expansion
+    assert len(model.centers) == size + 1
+    assert abs(model.predict(centre) - before) < 0.1
+
+
+def test_krls_pure_expansion_matches_kernel_ridge():
+    rng = np.random.default_rng(1)
+    xs = rng.uniform(-1, 1, (25, 2))
+    ys = np.sin(3 * xs[:, 0]) + 0.5 * xs[:, 1]
+    model = KRLS(dim=2, gamma=2.0, ridge=0.05, budget=64, ald_threshold=1e-9).fit(xs, ys)
+    gram = np.exp(-2.0 * ((xs[:, None] - xs[None]) ** 2).sum(-1))
+    coef = np.linalg.solve(gram + 0.05 * np.eye(len(xs)), ys)
+    probe = rng.uniform(-1, 1, (20, 2))
+    expected = np.array([np.exp(-2.0 * ((xs - q) ** 2).sum(1)) @ coef for q in probe])
+    got = np.array([model.predict(q) for q in probe])
+    assert np.allclose(expected, got, atol=1e-8)
