@@ -67,6 +67,21 @@ def expect_changed() -> Check:
     return check
 
 
+DIALOG_BUTTONS = frozenset({"save", "ok", "yes", "no", "open", "apply"})
+
+
+def expect_gone(name: str) -> Check:
+    """A dialog button was pressed: success means it is no longer on screen and no Yes/No prompt replaced it."""
+    def check(_before: Observation | None, after: Observation) -> tuple[bool, str]:
+        names = {e.name.strip().lower() for e in after.elements if e.enabled}
+        if {"yes", "no"} <= names and name.strip().lower() not in ("yes", "no"):
+            return False, "a Yes/No prompt appeared instead of the dialog closing"
+        if name.strip().lower() in names:
+            return False, f"{name!r} is still on screen"
+        return True, f"{name!r} closed"
+    return check
+
+
 def default_check(action: Action) -> Check:
     """Strongest check we can derive from the action alone."""
     if action.kind == "open":
@@ -81,6 +96,15 @@ def default_check(action: Action) -> Check:
         return expect_changed()
     if action.kind == "type" and action.target and action.text:
         return expect_typed(action.target, action.text, action.mode)
+    if action.kind == "click" and (action.target or "").strip().lower() in DIALOG_BUTTONS:
+        gone, changed = expect_gone(action.target), expect_changed()
+
+        def dialog_check(before: Observation | None, after: Observation) -> tuple[bool, str]:
+            names = {e.name.strip().lower() for e in (before.elements if before else [])}
+            if "cancel" in names:                      # a real dialog: success means it closed
+                return gone(before, after)
+            return changed(before, after)
+        return dialog_check
     if action.kind == "wait":
         return lambda _b, _a: (True, "waited")
     return expect_changed()
