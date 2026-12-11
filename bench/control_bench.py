@@ -75,6 +75,31 @@ TASKS = [
 ]
 
 
+
+SENTENCE = "hello from OMNI bench"
+
+
+def make_type_and_save_task(folder, run_id: str) -> Task:
+    """Type a sentence in Notepad and save it to a fresh temp file. Checked by reading the file."""
+    folder = Path(folder)
+    target = folder / f"omni_{run_id}.txt"
+
+    def check(_ladder):
+        if not target.exists():
+            return (False, f"file missing: {target.name}")
+        text = target.read_text(encoding="utf-8", errors="replace").strip()
+        return (text == SENTENCE, f"file text {text!r} (read from disk)")
+
+    steps = [
+        (Action("open", target="notepad"), None),
+        (Action("type", target="Text editor", text=SENTENCE, app="notepad"), "notepad"),
+        (Action("key", key="ctrl+s", app="notepad"), "notepad"),
+        (Action("type", target="File name:", role="edit", text=str(target), app="notepad", mode="replace"), "notepad"),
+        (Action("click", target="Save", role="button", app="notepad"), "notepad"),
+    ]
+    return Task("type-and-save", steps, check)
+
+
 def run_task(task: Task, ladder) -> dict:
     t0 = time.perf_counter()
     results = []

@@ -165,6 +165,25 @@ class UIABackend(ControlBackend):
                            elements=interactive + other, truncated=truncated, role_counts=dict(counts),
                            visited=min(visited, self.MAX_VISIT))
 
+    @staticmethod
+    def _role_ok(control: Any, action: Action) -> bool:
+        """If the action names a role, the control must have it (a label is not an edit box)."""
+        if not action.role:
+            return True
+        role = (getattr(control, "ControlTypeName", "") or "").replace("Control", "").lower()
+        return role == action.role.strip().lower()
+
+    @staticmethod
+    def _typed_ok(control: Any, action: Action) -> bool:
+        """Read the control back: did the typed text really land in THIS control?"""
+        role = (getattr(control, "ControlTypeName", "") or "").replace("Control", "").lower()
+        if role not in ("edit", "document"):
+            return True                                   # cannot read other roles back reliably
+        current = UIABackend._read_text(control)
+        if current is None:
+            return True
+        return current == action.text if action.mode == "replace" else (action.text or "") in current
+
     def _cached_find(self, action: Action) -> Any:
         """Reuse the control the preceding observation already located (saves a second full tree walk).
 
@@ -178,7 +197,7 @@ class UIABackend(ControlBackend):
         wanted = (action.target or "").lower()
         for win in range(cache["windows"] - 1, -1, -1):  # an open menu/dialog (popup) takes priority
             for index, name, control in cache["items"]:
-                if index == win and name and (name == wanted or wanted in name):
+                if index == win and name and (name == wanted or wanted in name) and self._role_ok(control, action):
                     try:
                         if control.IsEnabled:
                             return control
@@ -196,9 +215,32 @@ class UIABackend(ControlBackend):
         for root in reversed(windows):                   # an open menu/dialog (popup) takes priority
             for control, _depth in auto.WalkControl(root, includeTop=False, maxDepth=self.MAX_DEPTH):
                 name = (control.Name or "").lower()
-                if control.IsEnabled and name and (name == wanted or wanted in name):
+                if control.IsEnabled and name and (name == wanted or wanted in name) and self._role_ok(control, action):
                     return control
         return None
+
+    def _paste(self, control: Any, action: Action) -> tuple[bool, str]:
+        """Type by clipboard: set the clipboard text, press Ctrl+V, restore the old text clipboard."""
+        auto = self._auto
+        try:
+            old = auto.GetClipboardText()
+        except Exception:  # noqa: BLE001
+            old = None
+        if old is None:
+            return False, "paste unavailable: could not read the current clipboard safely (use insert mode)"
+        try:
+            auto.SetClipboardText(action.text)
+            control.SetFocus()
+            control.SendKeys("{Ctrl}v", waitTime=_INPUT_WAIT)
+            time.sleep(0.2)
+        finally:
+            try:
+                auto.SetClipboardText(old)
+            except Exception:  # noqa: BLE001
+                pass
+        if self._typed_ok(control, Action("type", target=action.target, text=action.text, mode="insert")):
+            return True, f"pasted into {action.target}"
+        return False, f"pasted text not found in {action.target!r}"
 
     def act(self, action: Action) -> tuple[bool, str]:
         auto = self._auto
@@ -232,6 +274,8 @@ class UIABackend(ControlBackend):
         if action.kind == "type":
             if action.text is None:
                 return False, "no text given"
+            if action.mode == "paste":
+                return self._paste(control, action)
             if action.mode == "replace":
                 try:
                     done = bool(control.GetValuePattern().SetValue(action.text))
@@ -239,16 +283,18 @@ class UIABackend(ControlBackend):
                     done = False
                 if not done:                          # select all, then type over the selection
                     control.SetFocus()
-                    control.SendKeys("{Ctrl}a" + _literal(action.text), interval=0.01, waitTime=_INPUT_WAIT)
-                return True, f"replaced content of {action.target}"
+                    control.SendKeys("{Ctrl}a" + _literal(action.text), interval=_TYPE_INTERVAL, waitTime=_INPUT_WAIT)
+                return (True, f"replaced content of {action.target}") if self._typed_ok(control, action) else (False, f"typed text not found in {action.target!r} after replace")
             control.SetFocus()                        # insert: type at the caret, keep existing text
-            control.SendKeys(_literal(action.text), interval=0.01, waitTime=_INPUT_WAIT)
-            return True, f"typed into {action.target}"
+            control.SendKeys(_literal(action.text), interval=_TYPE_INTERVAL, waitTime=_INPUT_WAIT)
+            return (True, f"typed into {action.target}") if self._typed_ok(control, action) else (False, f"typed text not found in {action.target!r} after insert")
         return False, f"unsupported action {action.kind}"
 
 
 # uiautomation sleeps 0.5 s after every input by default; the ladder already polls for the result.
 _INPUT_WAIT = 0.05
+# 0.01 s between keystrokes garbled text in 5 of 6 trials on Windows 11 Notepad; 0.05 s gave 5 of 6 exact.
+_TYPE_INTERVAL = 0.05
 
 
 def _literal(text: str) -> str:

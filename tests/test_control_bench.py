@@ -39,3 +39,29 @@ def test_every_arm_and_rep_is_recorded_and_arms_get_their_own_ladder():
     assert made == ["default", "unsafe-retry"]
     assert len(out["records"]) == 6
     assert out["summary"]["unsafe-retry"]["t"]["passed"] == 3
+
+def test_type_and_save_checker_reads_the_file_from_disk(tmp_path):
+    from bench.control_bench import make_type_and_save_task
+    task = make_type_and_save_task(tmp_path, "run1")
+    assert task.id == "type-and-save"
+    ok, detail = task.check(None)
+    assert ok is False and "missing" in detail
+    (tmp_path / "omni_run1.txt").write_text("hello from OMNI bench", encoding="utf-8")
+    ok, detail = task.check(None)
+    assert ok is True
+    (tmp_path / "omni_run1.txt").write_text("something else", encoding="utf-8")
+    assert task.check(None)[0] is False
+
+
+def test_type_and_save_steps_use_replace_for_the_file_name_box(tmp_path):
+    from bench.control_bench import make_type_and_save_task
+    task = make_type_and_save_task(tmp_path, "run2")
+    kinds = [(a.kind, a.target, a.mode) for a, _app in task.steps]
+    assert ("type", "File name:", "replace") in kinds
+    assert any(a.kind == "click" and a.target == "Save" for a, _ in task.steps)
+
+def test_save_click_asks_for_a_button(tmp_path):
+    from bench.control_bench import make_type_and_save_task
+    task = make_type_and_save_task(tmp_path, "run3")
+    save = [a for a, _ in task.steps if a.kind == "click" and a.target == "Save"][0]
+    assert save.role == "button"

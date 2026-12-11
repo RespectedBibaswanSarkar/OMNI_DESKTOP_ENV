@@ -314,3 +314,60 @@ def test_main_window_is_not_read_twice_when_the_tree_hands_out_fresh_objects():
     obs = backend.observe("notepad")
     assert obs.windows.count("Untitled - Notepad") == 1
     assert [e.name for e in obs.elements].count("File") == 1
+
+def _dialog_backend():
+    backend, editor, shell, notepad = build()
+    label = Ctl("File name:", "TextControl")
+    combo = Ctl("File name:", "ComboBoxControl")
+    box = Ctl("File name:", "EditControl", text="Untitled", writable=True)
+    notepad._children.extend([label, combo, box])
+    return backend, box, label, combo
+
+
+def test_fresh_lookup_honours_the_requested_role():
+    backend, box, _l, _c = _dialog_backend()
+    found = backend._find(Action("type", target="File name:", role="edit", app="notepad"))
+    assert found is box
+
+
+def test_cached_lookup_honours_the_requested_role():
+    backend, box, _l, _c = _dialog_backend()
+    backend.observe("notepad")
+    found = backend._cached_find(Action("type", target="File name:", role="edit", app="notepad"))
+    assert found is box
+
+
+def test_typing_fails_when_the_text_did_not_land_in_the_control():
+    backend, box, _l, _c = _dialog_backend()
+    box.writable = False                                                 # SetValue refused, so keystrokes are needed
+    box.SendKeys = lambda text, interval=0.0, waitTime=0.5: None       # keystrokes go elsewhere
+    performed, detail = backend.act(Action("type", target="File name:", role="edit", text="abc", app="notepad", mode="replace"))
+    assert performed is False and "not found in" in detail
+
+def test_typing_uses_the_slower_interval():
+    from omni.control.backends import uia
+    assert uia._TYPE_INTERVAL >= 0.05
+    src = open(uia.__file__, encoding="utf-8").read()
+    assert "interval=0.01" not in src
+
+
+def test_paste_mode_is_a_valid_unsafe_to_repeat_action():
+    a = Action("type", target="Text editor", text="x", mode="paste")
+    assert a.repeat_unsafe is True
+
+
+def test_paste_mode_sets_clipboard_sends_ctrl_v_and_restores():
+    backend, editor, _s, _n = build()
+    clip = {"text": "old clipboard"}
+    backend._auto.SetClipboardText = lambda t: clip.__setitem__("text", t)
+    backend._auto.GetClipboardText = lambda: clip["text"]
+    seen = []
+    def keys(text, interval=0.0, waitTime=0.5):
+        seen.append((text, clip["text"]))
+        editor.text = (editor.text or "") + clip["text"]
+    editor.SendKeys = keys
+    performed, detail = backend.act(Action("type", target="Text editor", text="hello from OMNI bench", app="notepad", mode="paste"))
+    assert performed is True, detail
+    assert seen == [("{Ctrl}v", "hello from OMNI bench")]
+    assert editor.text == "hello from OMNI bench"
+    assert clip["text"] == "old clipboard"

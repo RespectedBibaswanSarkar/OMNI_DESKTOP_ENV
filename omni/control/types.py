@@ -92,13 +92,13 @@ class Action:
     def __post_init__(self) -> None:
         if self.kind not in ACTION_KINDS:
             raise ValueError(f"unknown action kind {self.kind!r}")
-        if self.mode not in ("insert", "replace"):
+        if self.mode not in ("insert", "replace", "paste"):
             raise ValueError(f"unknown type mode {self.mode!r}")
 
     @property
     def repeat_unsafe(self) -> bool:
         """True if doing it twice differs from doing it once (a second Escape/Delete/insert/click/launch)."""
-        return self.kind in ("key", "click", "open") or (self.kind == "type" and self.mode == "insert")
+        return self.kind in ("key", "click", "open") or (self.kind == "type" and self.mode in ("insert", "paste"))
 
     def label(self) -> str:
         return " ".join(str(x) for x in (self.kind, self.target or "", self.key or "", self.text or "") if x)
