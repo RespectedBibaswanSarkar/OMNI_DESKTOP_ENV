@@ -69,6 +69,24 @@ class UIABackend(ControlBackend):
                 return window
         return matches[0]
 
+    @staticmethod
+    def _same_window(a: Any, b: Any) -> bool:
+        """Same top-level window? uiautomation returns fresh objects on every call, so compare handles."""
+        if a is b:
+            return True
+        ha, hb = getattr(a, "NativeWindowHandle", 0), getattr(b, "NativeWindowHandle", 0)
+        return bool(ha) and ha == hb
+
+    def _activate(self, window: Any) -> None:
+        """Bring ``window`` forward, unless a window of the same app (e.g. an open dialog) already has focus."""
+        try:
+            fg = self._auto.GetForegroundControl()
+            if fg is not None and getattr(fg, "ProcessId", None) == getattr(window, "ProcessId", object()):
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        getattr(window, "SetActive", window.SetFocus)()
+
     def _app_windows(self, app: str | None) -> list[Any]:
         """The app's main window plus every other top-level window of the SAME process.
 
@@ -82,7 +100,7 @@ class UIABackend(ControlBackend):
         try:
             pid = main.ProcessId
             extra = [w for w in self._auto.GetRootControl().GetChildren()
-                     if w is not main and getattr(w, "ProcessId", None) == pid]
+                     if not self._same_window(w, main) and getattr(w, "ProcessId", None) == pid]
         except Exception:  # noqa: BLE001
             extra = []
         return [main, *extra]
@@ -188,7 +206,7 @@ class UIABackend(ControlBackend):
             window = self._window(action.app)
             if window is None:
                 return False, f"precondition: no open window matches app {action.app!r}"
-            getattr(window, "SetActive", window.SetFocus)()      # keys go to the focused window
+            self._activate(window)      # keys go to the focused window
         if action.kind == "key":
             if not action.key:
                 return False, "no key given"

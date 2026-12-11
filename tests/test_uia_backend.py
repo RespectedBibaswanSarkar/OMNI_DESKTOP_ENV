@@ -290,3 +290,27 @@ def test_cached_lookup_prefers_the_popup_like_the_walk_does():
     control = backend._cached_find(Action("click", target="Exit", app="notepad"))
     assert control is not None and control.Name == "Exit"
 
+
+
+def test_dialog_with_focus_is_not_pushed_behind_the_main_window():
+    backend, _e, _shell, _n = build()
+    backend._auto.GetForegroundControl = lambda: backend._popup      # a dialog of the same app has focus
+    backend.act(Action("key", key="Escape", app="notepad"))
+    assert ("focus", "Untitled - Notepad") not in Ctl.log
+    assert any(e[0] == "global-keys" for e in Ctl.log)
+
+
+def test_main_window_is_not_read_twice_when_the_tree_hands_out_fresh_objects():
+    import copy
+    backend, *_ = build()
+    real = backend._auto
+    root = real.GetRootControl()
+
+    class Fresh:
+        def GetChildren(self):
+            return [copy.copy(c) for c in root.GetChildren()]
+
+    real.GetRootControl = lambda: Fresh()
+    obs = backend.observe("notepad")
+    assert obs.windows.count("Untitled - Notepad") == 1
+    assert [e.name for e in obs.elements].count("File") == 1
