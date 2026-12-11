@@ -65,3 +65,25 @@ def test_save_click_asks_for_a_button(tmp_path):
     task = make_type_and_save_task(tmp_path, "run3")
     save = [a for a, _ in task.steps if a.kind == "click" and a.target == "Save"][0]
     assert save.role == "button"
+
+def test_suggested_name_save_task_checks_the_exact_file(tmp_path):
+    from bench.control_bench import make_suggested_name_save_task
+    task = make_suggested_name_save_task(tmp_path)
+    assert task.id == "type-and-save-suggested"
+    assert not any(a.kind == "type" and a.target == "File name:" for a, _ in task.steps)
+    ok, detail = task.check(None)
+    assert ok is False and "missing" in detail
+    (tmp_path / "hello from OMNI bench.txt").write_text("hello from OMNI bench", encoding="utf-8")
+    assert task.check(None)[0] is True
+    task.cleanup()
+    assert not (tmp_path / "hello from OMNI bench.txt").exists()
+    assert (tmp_path).exists()
+
+
+def test_cleanup_removes_only_the_one_exact_file(tmp_path):
+    from bench.control_bench import make_suggested_name_save_task
+    other = tmp_path / "hello other.txt"
+    other.write_text("keep me", encoding="utf-8")
+    task = make_suggested_name_save_task(tmp_path)
+    task.cleanup()
+    assert other.exists()

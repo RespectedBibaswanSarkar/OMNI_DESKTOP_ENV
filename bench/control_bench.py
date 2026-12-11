@@ -100,7 +100,41 @@ def make_type_and_save_task(folder, run_id: str) -> Task:
     return Task("type-and-save", steps, check)
 
 
+
+class _Cleanup(Task):
+    pass
+
+
+def make_suggested_name_save_task(folder) -> Task:
+    """Type a sentence, Ctrl+S, click Save (accept the suggested name). Checked by reading that exact file."""
+    folder = Path(folder)
+    target = folder / f"{SENTENCE}.txt"
+
+    def check(_ladder):
+        if not target.exists():
+            return (False, f"file missing: {target.name}")
+        text = target.read_text(encoding="utf-8", errors="replace").strip()
+        return (text == SENTENCE, f"file text {text!r} (read from disk)")
+
+    steps = [
+        (Action("open", target="notepad"), None),
+        (Action("type", target="Text editor", text=SENTENCE, app="notepad"), "notepad"),
+        (Action("key", key="ctrl+s", app="notepad"), "notepad"),
+        (Action("click", target="Save", role="button", app="notepad"), "notepad"),
+    ]
+    task = Task("type-and-save-suggested", steps, check)
+
+    def cleanup():
+        # exactly one file, by exact name; never a wildcard
+        if target.exists() and target.is_file():
+            target.unlink()
+
+    task.cleanup = cleanup
+    return task
+
+
 def run_task(task: Task, ladder) -> dict:
+    getattr(task, 'cleanup', lambda: None)()
     t0 = time.perf_counter()
     results = []
     for action, app in task.steps:
