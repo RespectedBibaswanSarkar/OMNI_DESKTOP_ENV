@@ -77,7 +77,7 @@ def build():
             yield child, _d + 1
             yield from walk(child, False, maxDepth, _d + 1)
 
-    def send_keys(keys, waitTime=0.5):
+    def send_keys(keys, interval=0.0, waitTime=0.5, charMode=True):
         Ctl.log.append(("global-keys", keys))
         if keys == "{Escape}" and popup in root._children:       # Escape closes the open menu
             root._children.remove(popup)
@@ -371,3 +371,28 @@ def test_paste_mode_sets_clipboard_sends_ctrl_v_and_restores():
     assert seen == [("{Ctrl}v", "hello from OMNI bench")]
     assert editor.text == "hello from OMNI bench"
     assert clip["text"] == "old clipboard"
+
+def test_raw_type_is_valid_and_unsafe_to_repeat():
+    a = Action("type", text="x", mode="raw", app="notepad")
+    assert a.repeat_unsafe is True
+
+
+def test_raw_type_sends_to_the_focused_window_of_that_app():
+    backend, _e, _s, notepad = build()
+    backend._auto.GetForegroundControl = lambda: notepad
+    performed, detail = backend.act(Action("type", text="abc", mode="raw", app="notepad"))
+    assert performed is True, detail
+    assert ("global-keys", "abc") in Ctl.log
+
+
+def test_raw_type_refuses_when_another_app_has_focus():
+    backend, *_ = build()                      # foreground is the shell, not notepad
+    performed, detail = backend.act(Action("type", text="abc", mode="raw", app="notepad"))
+    assert performed is False and "foreground" in detail
+    assert not any(e[0] == "global-keys" and e[1] == "abc" for e in Ctl.log)
+
+
+def test_raw_type_without_an_app_is_refused():
+    backend, *_ = build()
+    performed, _d = backend.act(Action("type", text="abc", mode="raw"))
+    assert performed is False

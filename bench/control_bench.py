@@ -133,6 +133,61 @@ def make_suggested_name_save_task(folder) -> Task:
     return task
 
 
+
+def _explorer_steps(folder, extra):
+    import subprocess
+    subprocess.Popen(["explorer.exe", str(folder)])
+    time.sleep(4)
+    return extra
+
+
+def make_explorer_create_task(parent, run_id: str) -> Task:
+    """Create a folder with Ctrl+Shift+N and type its name. Checked on disk."""
+    folder = Path(parent) / f"explorer_create_{run_id}"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"omni_dir_{run_id}"
+    app = folder.name
+    steps = [
+        (Action("key", key="ctrl+shift+n", app=app), app),
+        (Action("type", text=name, mode="raw", app=app), None),
+        (Action("key", key="enter", app=app), app),
+    ]
+
+    def check(_ladder):
+        d = folder / name
+        return (d.is_dir(), f"directory {name} {'exists' if d.is_dir() else 'missing'} (checked on disk)")
+
+    task = Task("explorer-create-folder", steps, check)
+    task.folder, task.app = folder, app
+    return task
+
+
+def make_explorer_rename_task(parent, run_id: str) -> Task:
+    """Select a.txt, F2, type the new base name, Enter. Checked on disk."""
+    folder = Path(parent) / f"explorer_rename_{run_id}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "a.txt").write_text("probe", encoding="utf-8")
+    app = folder.name
+    steps = [
+        (Action("click", target="a", role="listitem", app=app), app),
+        (Action("key", key="f2", app=app), app),
+        (Action("key", key="b", app=app), app),
+        (Action("key", key="enter", app=app), app),
+    ]
+
+    def check(_ladder):
+        b, a = folder / "b.txt", folder / "a.txt"
+        if not b.exists():
+            return (False, "b.txt missing (checked on disk)")
+        if a.exists():
+            return (False, "a.txt still exists (checked on disk)")
+        return (b.read_text(encoding="utf-8") == "probe", "b.txt has the original content" )
+
+    task = Task("explorer-rename", steps, check)
+    task.folder, task.app = folder, app
+    return task
+
+
 def run_task(task: Task, ladder) -> dict:
     getattr(task, 'cleanup', lambda: None)()
     t0 = time.perf_counter()

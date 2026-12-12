@@ -87,3 +87,27 @@ def test_cleanup_removes_only_the_one_exact_file(tmp_path):
     task = make_suggested_name_save_task(tmp_path)
     task.cleanup()
     assert other.exists()
+
+def test_explorer_create_folder_checks_the_directory_on_disk(tmp_path):
+    from bench.control_bench import make_explorer_create_task
+    task = make_explorer_create_task(tmp_path, "r1")
+    assert task.id == "explorer-create-folder"
+    assert task.check(None)[0] is False
+    (task.folder / "omni_dir_r1").mkdir()
+    assert task.check(None)[0] is True
+
+
+def test_explorer_rename_checks_content_and_that_the_old_name_is_gone(tmp_path):
+    from bench.control_bench import make_explorer_rename_task
+    task = make_explorer_rename_task(tmp_path, "r1")
+    assert (task.folder / "a.txt").read_text(encoding="utf-8") == "probe"      # setup wrote it
+    assert task.check(None)[0] is False
+    (task.folder / "b.txt").write_text("probe", encoding="utf-8")
+    assert task.check(None)[0] is False                                    # a.txt still exists
+    (task.folder / "a.txt").unlink()
+    assert task.check(None)[0] is True
+
+def test_explorer_create_task_types_the_name_raw(tmp_path):
+    from bench.control_bench import make_explorer_create_task
+    task = make_explorer_create_task(tmp_path, "r9")
+    assert any(a.kind == "type" and a.mode == "raw" and a.text == "omni_dir_r9" for a, _ in task.steps)

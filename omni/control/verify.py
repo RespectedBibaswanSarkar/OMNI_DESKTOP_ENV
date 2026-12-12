@@ -94,6 +94,8 @@ def default_check(action: Action) -> Check:
                 return (ok, why) if ok else changed(before, after)
             return open_check
         return expect_changed()
+    if action.kind == "type" and action.mode == "raw":
+        return lambda _b, _a: (True, "raw text sent to the focused window (not verifiable here; the task must check the result)")
     if action.kind == "type" and action.target and action.text:
         return expect_typed(action.target, action.text, action.mode)
     if action.kind == "click" and (action.target or "").strip().lower() in DIALOG_BUTTONS:

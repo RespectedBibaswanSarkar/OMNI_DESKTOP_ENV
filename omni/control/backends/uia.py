@@ -259,6 +259,16 @@ class UIABackend(ControlBackend):
             return True, "scrolled"
         if action.app and self._window(action.app) is None:
             return False, f"precondition: no open window matches app {action.app!r}"
+        if action.kind == "type" and action.mode == "raw":
+            if not action.app or not action.text:
+                return False, "raw typing needs an app and text"
+            window = self._window(action.app)
+            self._activate(window)
+            fg = auto.GetForegroundControl()
+            if fg is None or getattr(fg, "ProcessId", None) != getattr(window, "ProcessId", object()):
+                return False, "precondition: the app window is not in the foreground; raw text not sent"
+            auto.SendKeys(_literal(action.text), interval=_TYPE_INTERVAL, waitTime=_INPUT_WAIT)
+            return True, "sent raw text to the focused window"
         control = self._find(action)
         if control is None:
             return False, f"element {action.target!r} not found"
