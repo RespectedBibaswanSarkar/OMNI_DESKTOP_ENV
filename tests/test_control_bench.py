@@ -168,3 +168,10 @@ def test_each_record_is_saved_as_soon_as_it_finishes(tmp_path):
                         setup=lambda: None, save_to=log)
     rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 4 and {r["arm"] for r in rows} == {"default", "unsafe-retry"}
+
+def test_paint_task_clicks_pencil_then_a_colour():
+    from bench.control_bench import make_paint_color_task
+    task = make_paint_color_task()
+    assert task.id == "paint-select-tool-and-color"
+    targets = [a.target for a, _ in task.steps if a.kind == "click"]
+    assert targets == ["Pencil", "Red"]

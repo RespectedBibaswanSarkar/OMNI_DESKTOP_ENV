@@ -396,3 +396,12 @@ def test_raw_type_without_an_app_is_refused():
     backend, *_ = build()
     performed, _d = backend.act(Action("type", text="abc", mode="raw"))
     assert performed is False
+
+def test_exact_name_beats_an_earlier_substring_match():
+    backend, _e, _s, notepad = build()
+    dark = Ctl("Dark red", "ListItemControl")
+    red = Ctl("Red", "ListItemControl")
+    notepad._children.extend([dark, red])
+    assert backend._find(Action("click", target="Red", app="notepad")) is red
+    backend.observe("notepad")
+    assert backend._cached_find(Action("click", target="Red", app="notepad")) is red

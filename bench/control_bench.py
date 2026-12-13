@@ -188,6 +188,36 @@ def make_explorer_rename_task(parent, run_id: str) -> Task:
     return task
 
 
+
+def close_paint() -> None:
+    import psutil
+    for proc in psutil.process_iter(["name"]):
+        if (proc.info["name"] or "").lower() in ("mspaint.exe", "paint.exe", "paintapp.exe"):
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+    time.sleep(1.0)
+
+
+def make_paint_color_task() -> Task:
+    """Pick the pencil and the red swatch. WEAKER checker: reads the screen through the ladder."""
+    def check(ladder):
+        obs = ladder.observe("paint")
+        if obs is None:
+            return (False, "could not observe paint")
+        names = [e.name for e in obs.elements if e.role == "radiobutton"]
+        ok = "Color 1: Red" in names
+        return (ok, "radiobuttons: " + ", ".join(names[:6]))
+
+    steps = [
+        (Action("open", target="mspaint"), None),
+        (Action("click", target="Pencil", role="button", app="paint"), "paint"),
+        (Action("click", target="Red", role="listitem", app="paint"), "paint"),
+    ]
+    return Task("paint-select-tool-and-color", steps, check)
+
+
 def run_task(task: Task, ladder) -> dict:
     getattr(task, 'cleanup', lambda: None)()
     t0 = time.perf_counter()

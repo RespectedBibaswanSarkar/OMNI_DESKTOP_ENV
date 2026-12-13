@@ -197,11 +197,18 @@ class UIABackend(ControlBackend):
         wanted = (action.target or "").lower()
         for win in range(cache["windows"] - 1, -1, -1):  # an open menu/dialog (popup) takes priority
             for index, name, control in cache["items"]:
-                if index == win and name and (name == wanted or wanted in name) and self._role_ok(control, action):
+                if index == win and name == wanted and self._role_ok(control, action):
                     try:
                         if control.IsEnabled:
                             return control
                     except Exception:  # noqa: BLE001 - stale handle: fall back to a fresh walk
+                        return None
+            for index, name, control in cache["items"]:
+                if index == win and name and wanted in name and self._role_ok(control, action):
+                    try:
+                        if control.IsEnabled:
+                            return control
+                    except Exception:  # noqa: BLE001
                         return None
         return None
 
@@ -212,11 +219,17 @@ class UIABackend(ControlBackend):
         auto = self._auto
         windows = self._app_windows(action.app)
         wanted = (action.target or "").lower()
+        substring = None
         for root in reversed(windows):                   # an open menu/dialog (popup) takes priority
             for control, _depth in auto.WalkControl(root, includeTop=False, maxDepth=self.MAX_DEPTH):
                 name = (control.Name or "").lower()
-                if control.IsEnabled and name and (name == wanted or wanted in name) and self._role_ok(control, action):
-                    return control
+                if control.IsEnabled and name and self._role_ok(control, action):
+                    if name == wanted:
+                        return control
+                    if substring is None and wanted in name:
+                        substring = control
+            if substring is not None:
+                return substring
         return None
 
     def _paste(self, control: Any, action: Action) -> tuple[bool, str]:
