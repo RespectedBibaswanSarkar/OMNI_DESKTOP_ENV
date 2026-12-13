@@ -228,6 +228,83 @@ def run_bench(tasks, make_ladder, arms, reps, setup=close_notepad) -> dict:
     return {"records": records, "summary": summary}
 
 
+
+def run_bench_factories(factories, make_ladder, arms, reps, setup=close_notepad, save_to=None) -> dict:
+    """Like run_bench, but each task is built fresh per (rep, arm) and arms alternate within a rep."""
+    ladders = {arm: make_ladder(arm) for arm in arms}
+    records, ids = [], []
+    for rep in range(reps):
+        order = list(arms) if rep % 2 == 0 else list(reversed(arms))
+        for arm in order:
+            for factory in factories:
+                setup()
+                task = factory(rep)
+                if task.id not in ids:
+                    ids.append(task.id)
+                rec = run_task(task, ladders[arm])
+                getattr(task, 'after', lambda: None)()
+                rec.update(arm=arm, rep=rep)
+                records.append(rec)
+                if save_to:
+                    with open(save_to, 'a', encoding='utf-8') as fh:
+                        fh.write(json.dumps(rec) + '\n')
+    summary: dict = {}
+    for arm in arms:
+        summary[arm] = {}
+        for tid in ids:
+            rows = [r for r in records if r["arm"] == arm and r["task"] == tid]
+            k = sum(r["passed"] for r in rows)
+            lo, hi = wilson(k, len(rows))
+            bad = sum(1 for r in rows if r["ladder_ok"] and not r["passed"])
+            summary[arm][tid] = {"passed": k, "n": len(rows), "rate": round(k / max(1, len(rows)), 3),
+                                 "ci95": [round(lo, 3), round(hi, 3)], "ladder_said_ok_but_failed": bad}
+    paired: dict = {}
+    if len(arms) == 2:
+        a, b = arms
+        for tid in ids:
+            pa = {r['rep']: r['passed'] for r in records if r['arm'] == a and r['task'] == tid}
+            pb = {r['rep']: r['passed'] for r in records if r['arm'] == b and r['task'] == tid}
+            reps_both = [x for x in pa if x in pb]
+            paired[tid] = {'both_pass': sum(1 for x in reps_both if pa[x] and pb[x]),
+                           'both_fail': sum(1 for x in reps_both if not pa[x] and not pb[x]),
+                           'only_' + a: sum(1 for x in reps_both if pa[x] and not pb[x]),
+                           'only_' + b: sum(1 for x in reps_both if pb[x] and not pa[x])}
+    return {"records": records, "summary": summary, "paired": paired}
+
+
+def close_explorer_windows(name):
+    """Close only File Explorer windows whose title contains 
+ame (a folder unique to one rep)."""
+    try:
+        import win32com.client  # noqa: F401
+    except Exception:  # noqa: BLE001
+        pass
+    import subprocess
+    ps = ('(New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -like ' + chr(39) + '*' + name + '*' + chr(39) + ' } | ForEach-Object { $_.Quit() }')
+    subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, timeout=20)
+
+
+def _explorer_factory(maker, root):
+    def factory(rep):
+        import subprocess
+        task = maker(root, "r" + str(rep) + "_" + str(int(time.time()) % 100000))
+        subprocess.Popen(["explorer.exe", str(task.folder)])
+        time.sleep(4)
+        task.after = lambda: close_explorer_windows(task.folder.name)
+        return task
+    return factory
+
+
+def real_factories(root, docs):
+    return [
+        lambda rep: TASKS[0],
+        lambda rep: TASKS[1],
+        lambda rep: make_suggested_name_save_task(docs),
+        _explorer_factory(make_explorer_create_task, root),
+        _explorer_factory(make_explorer_rename_task, root),
+    ]
+
+
 def _make_ladder(arm: str, out_dir: Path):
     from omni.control import ControlLadder, MethodStats, default_backends, deny_all
     kwargs = {"stats": MethodStats(), "confirm": deny_all, "trial_log": out_dir / f"trials_{arm}.jsonl"}
@@ -244,7 +321,22 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = run_bench(TASKS, lambda arm: _make_ladder(arm, out_dir), args.arms, args.reps)
+    import uuid
+    stamp = uuid.uuid4().hex[:6]
+    root = Path.home() / 'omni_explorer_probe' / ('run_' + stamp)
+    root.mkdir(parents=True)
+    docs = Path.home() / 'OneDrive' / 'Pictures' / 'Documents'
+    make = lambda arm: _make_ladder(arm, out_dir)
+    facts = real_factories(root, docs)
+    live = out_dir / ('control_bench_' + stamp + '_records.jsonl')
+    print('records are saved as they finish in:', live)
+    out = run_bench_factories(facts, make, args.arms, args.reps, save_to=live)
+    res = out_dir / ('control_bench_' + stamp + '.json')
+    res.write_text(json.dumps(out, indent=2), encoding='utf-8')
+    print('results file:', res)
+    print('paired (same rep, both arms):')
+    for tid, c in out['paired'].items():
+        print('  ' + tid + ': ' + str(c))
     for arm, tasks in out["summary"].items():
         print(f"\narm = {arm}")
         for tid, s in tasks.items():

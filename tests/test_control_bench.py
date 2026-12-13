@@ -111,3 +111,60 @@ def test_explorer_create_task_types_the_name_raw(tmp_path):
     from bench.control_bench import make_explorer_create_task
     task = make_explorer_create_task(tmp_path, "r9")
     assert any(a.kind == "type" and a.mode == "raw" and a.text == "omni_dir_r9" for a, _ in task.steps)
+
+def test_factories_are_called_once_per_rep_and_arms_alternate():
+    from bench.control_bench import run_bench_factories
+    calls = []
+    def factory(rep):
+        calls.append(rep)
+        return Task("t", [(Action("wait", seconds=0.0), None)], lambda lad: (True, "ok"))
+    made = []
+    def make(arm):
+        made.append(arm)
+        return FakeLadder()
+    out = run_bench_factories([factory], make, ["default", "unsafe-retry"], reps=3, setup=lambda: None)
+    assert calls == [0, 0, 1, 1, 2, 2]
+    arms_per_rep = [sorted(r["arm"] for r in out["records"] if r["rep"] == k) for k in range(3)]
+    assert arms_per_rep == [["default", "unsafe-retry"]] * 3
+    assert made == ["default", "unsafe-retry"]
+
+def test_arm_order_rotates_between_reps():
+    from bench.control_bench import run_bench_factories
+    f = lambda rep: Task("t", [(Action("wait", seconds=0.0), None)], lambda lad: (True, "ok"))
+    out = run_bench_factories([f], lambda arm: FakeLadder(), ["default", "unsafe-retry"], reps=4, setup=lambda: None)
+    assert [r["arm"] for r in out["records"]] == [
+        "default", "unsafe-retry", "unsafe-retry", "default",
+        "default", "unsafe-retry", "unsafe-retry", "default"]
+
+
+def test_paired_counts_show_who_won_each_rep():
+    from bench.control_bench import run_bench_factories
+    state = {"n": 0}
+    def check(lad):
+        state["n"] += 1
+        return (state["n"] % 2 == 0, "x")       # first arm in a rep fails, second passes
+    f = lambda rep: Task("t", [(Action("wait", seconds=0.0), None)], check)
+    out = run_bench_factories([f], lambda arm: FakeLadder(), ["default", "unsafe-retry"], reps=2, setup=lambda: None)
+    p = out["paired"]["t"]
+    assert p["both_pass"] + p["both_fail"] + p["only_default"] + p["only_unsafe-retry"] == 2
+
+
+def test_explorer_cleanup_is_called_for_tasks_that_have_it():
+    from bench.control_bench import run_bench_factories
+    closed = []
+    def factory(rep):
+        t = Task("t", [(Action("wait", seconds=0.0), None)], lambda lad: (True, "ok"))
+        t.after = lambda: closed.append(rep)
+        return t
+    run_bench_factories([factory], lambda arm: FakeLadder(), ["default", "unsafe-retry"], reps=2, setup=lambda: None)
+    assert closed == [0, 0, 1, 1]
+
+def test_each_record_is_saved_as_soon_as_it_finishes(tmp_path):
+    import json
+    from bench.control_bench import run_bench_factories
+    f = lambda rep: Task("t", [(Action("wait", seconds=0.0), None)], lambda lad: (True, "ok"))
+    log = tmp_path / "records.jsonl"
+    run_bench_factories([f], lambda arm: FakeLadder(), ["default", "unsafe-retry"], reps=2,
+                        setup=lambda: None, save_to=log)
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 4 and {r["arm"] for r in rows} == {"default", "unsafe-retry"}
