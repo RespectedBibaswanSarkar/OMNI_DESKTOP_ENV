@@ -253,7 +253,7 @@ class UIABackend(ControlBackend):
                 pass
         if self._typed_ok(control, Action("type", target=action.target, text=action.text, mode="insert")):
             return True, f"pasted into {action.target}"
-        return False, f"pasted text not found in {action.target!r}"
+        return True, f"pasted, but text not found in {action.target!r} (read-back mismatch)"
 
     def act(self, action: Action) -> tuple[bool, str]:
         auto = self._auto
@@ -307,10 +307,10 @@ class UIABackend(ControlBackend):
                 if not done:                          # select all, then type over the selection
                     control.SetFocus()
                     control.SendKeys("{Ctrl}a" + _literal(action.text), interval=_TYPE_INTERVAL, waitTime=_INPUT_WAIT)
-                return (True, f"replaced content of {action.target}") if self._typed_ok(control, action) else (False, f"typed text not found in {action.target!r} after replace")
+                return (True, f"replaced content of {action.target}") if self._typed_ok(control, action) else (True, f"typed, but text not found in {action.target!r} after replace (read-back mismatch)")
             control.SetFocus()                        # insert: type at the caret, keep existing text
             control.SendKeys(_literal(action.text), interval=_TYPE_INTERVAL, waitTime=_INPUT_WAIT)
-            return (True, f"typed into {action.target}") if self._typed_ok(control, action) else (False, f"typed text not found in {action.target!r} after insert")
+            return (True, f"typed into {action.target}") if self._typed_ok(control, action) else (True, f"typed, but text not found in {action.target!r} after insert (read-back mismatch)")
         return False, f"unsupported action {action.kind}"
 
 

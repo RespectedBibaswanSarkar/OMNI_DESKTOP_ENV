@@ -342,7 +342,7 @@ def test_typing_fails_when_the_text_did_not_land_in_the_control():
     box.writable = False                                                 # SetValue refused, so keystrokes are needed
     box.SendKeys = lambda text, interval=0.0, waitTime=0.5: None       # keystrokes go elsewhere
     performed, detail = backend.act(Action("type", target="File name:", role="edit", text="abc", app="notepad", mode="replace"))
-    assert performed is False and "not found in" in detail
+    assert performed is True and "read-back mismatch" in detail
 
 def test_typing_uses_the_slower_interval():
     from omni.control.backends import uia
@@ -405,3 +405,18 @@ def test_exact_name_beats_an_earlier_substring_match():
     assert backend._find(Action("click", target="Red", app="notepad")) is red
     backend.observe("notepad")
     assert backend._cached_find(Action("click", target="Red", app="notepad")) is red
+
+def test_garbled_typing_is_sent_once_and_never_retried_through_the_ladder():
+    from omni.control import ControlLadder, MethodStats, ResourceState, deny_all
+    backend, box, _s, _n = build()
+    sends = []
+    def garble(text, interval=0.0, waitTime=0.5):
+        sends.append(text)
+        box.text = (box.text or "") + "x"             # wrong characters land in the control
+    box.SendKeys = garble
+    backend.available = lambda: True
+    lad = ControlLadder([backend], stats=MethodStats(), confirm=deny_all,
+                        resource_state=lambda: ResourceState(), settle_s=0.0, sleep=lambda _s: None)
+    r = lad.execute(Action("type", target="Text editor", text="abc", app="notepad"), app="notepad")
+    assert len(sends) == 1
+    assert r.ok is False and r.uncertain is True
